@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head><meta charset="utf-8"><title>梓喵圖床</title><link rel="stylesheet" href="popup.css"></head>
+<body>
+<header><img src="icons/icon-32.png" alt="" width="20" height="20"><b>梓喵圖床</b></header>
+<section>
+  <p id="who" class="muted">讀取登入狀態中…</p>
+  <p id="tk" class="muted"></p>
+</section>
+<section class="set">
+  <label>保存時間 <select id="hold"></select></label>
+  <label>畫質 <select id="q">
+    <option value="1280">壓縮，長邊 1280 像素（貼論壇夠清楚）</option>
+    <option value="1920">壓縮，長邊 1920 像素</option>
+    <option value="2560">壓縮，長邊 2560 像素</option>
+    <option value="original">原檔（不壓縮）</option>
+  </select></label>
+  <label class="chk"><input type="checkbox" id="baha"> 在巴哈發文（新版、舊版編輯器都可以）、留言框貼上或拖進圖片、影片時，自動傳到 azu-cat</label>
+  <label class="chk"><input type="checkbox" id="rehost"> 在巴哈編輯框貼上 pixiv、X（Twitter）、微博、bilibili 的圖片網址時，自動轉存到 azu-cat（這些網站會擋外連，直接貼網址會變破圖）</label>
+  <p class="muted" id="rehostNote">打開時 Chrome 會問能不能讀這幾個網站的圖片，按「允許」才轉存得了。轉存別人的作品請確認有授權、標明出處，違反站規的會被下架。</p>
+  <p class="muted">發文工具列有「azu-cat 傳圖」按鈕（可以多選圖片、影片）和「最近上傳」小選單。影片要先登入，單支最大 95 MB。巴哈「插入圖片」視窗的 azu-cat 分頁挑 2 張以上，可以做成 azu-cat 輪播。</p>
+  <p class="muted">別的網站的圖片：在圖上按右鍵 →「傳到 azu-cat」。</p>
+</section>
+<section>
+  <div class="row"><b>最近上傳</b><button type="button" class="link" id="clear">清空紀錄</button></div>
+  <p class="muted" id="empty">還沒有用擴充傳過圖。</p>
+  <ul id="list"></ul>
+  <p id="msg" class="muted"></p>
+</section>
+<script src="popup.js" type="module"></script>
+</body>
+</html>

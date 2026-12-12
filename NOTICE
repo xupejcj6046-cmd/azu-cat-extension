@@ -1,0 +1,14 @@
+梓喵圖床（azu-cat Chrome 擴充功能）
+
+程式碼以 MIT 授權釋出，見 LICENSE。
+
+下列項目不在 MIT 授權範圍內，保留所有權利：
+- icons/ 資料夾裡的紫貓圖示（icon-16.png、icon-32.png、icon-48.png、icon-128.png），以及 content.js 裡同一張圖示轉成的 data URL
+- 「梓喵圖床」「azu-cat」名稱
+
+改版後要自己發佈，請換掉上面的名稱和圖示，並拿掉 manifest.json 裡的 "key"。
+
+The source code is released under the MIT License (see LICENSE).
+The purple cat icons (icons/*.png and the same icon embedded as a data URL in content.js)
+and the names "梓喵圖床" and "azu-cat" are not covered by the MIT License; all rights reserved.
+If you publish a modified version, please use your own name and icons and remove "key" from manifest.json.

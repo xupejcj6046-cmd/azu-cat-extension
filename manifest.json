@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "梓喵圖床",
+  "version": "1.7.0",
+  "description": "在巴哈姆特發文框貼上、拖進或按按鈕選圖片和影片，自動傳到 azu-cat.com 並插入文章；任何網頁的圖片按右鍵也能傳。",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqQZUyVREl9ct96RSs+G29aFlkwURHbdTfCmqMluEpoXG9Dy9nUpAHXe4recnGodYCrPy3bw9pbZMTiFeGhBsx6/j7PzCCgTx82cthdBMgfAAREtbf7PhZ8GqY+MYKgaGW+TBL9MUmSKtsolgBIIJ5cRC7v/6fAIZbm5gk9EF8jArrqQhQU/NFJK9nIqAabkER6aOSxFB1uHbEssIiZ6dttcvOGLCDyVW1BRESHfo/Y1ZnKlhKvoqcaBT2kPRH9Ckufuh/Yema7MbCVfcOlegZUsIoxiosY1AaNJXKDJokMOHcFVrbmRaFN51Y/PJouto8BfUleelCPPwOlrUpvmMTwIDAQAB",
+  "icons": { "16": "icons/icon-16.png", "32": "icons/icon-32.png", "48": "icons/icon-48.png", "128": "icons/icon-128.png" },
+  "action": {
+    "default_title": "梓喵圖床",
+    "default_popup": "popup.html",
+    "default_icon": { "16": "icons/icon-16.png", "32": "icons/icon-32.png" }
+  },
+  "background": { "service_worker": "background.js", "type": "module" },
+  "permissions": ["storage", "contextMenus", "scripting", "activeTab", "offscreen", "clipboardWrite", "declarativeNetRequestWithHostAccess"],
+  "host_permissions": ["https://azu-cat.com/*"],
+  "optional_host_permissions": ["https://*/*", "http://*/*"],
+  "content_scripts": [
+    { "matches": ["https://forum.gamer.com.tw/*"], "js": ["editor.js", "content.js"], "run_at": "document_idle" },
+    { "matches": ["https://forum.gamer.com.tw/*"], "js": ["page.js"], "run_at": "document_idle", "world": "MAIN" }
+  ],
+  "externally_connectable": { "matches": ["https://azu-cat.com/*"] }
+}
