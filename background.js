@@ -48,7 +48,7 @@ function askTicket() {
   w.timer = setTimeout(() => endWait(new Error("5 分鐘內沒有完成真人驗證，這張圖沒有傳")), 5 * 60000);
   waiting = w;
   chrome.windows.create({ url: BASE + "/ext/", type: "popup", width: 480, height: 600, focused: true })
-    .then((win) => { if (waiting === w) w.winId = win.id; })
+    .then((win) => { if (waiting === w) w.winId = win.id; else chrome.windows.remove(win.id).catch(() => {}); }) // 視窗還沒開好就取消了（例如建輪播途中關掉巴哈的視窗）：開好馬上關
     .catch(() => endWait(new Error("打不開真人驗證的小視窗")));
   return w.promise;
 }
@@ -158,7 +158,11 @@ async function uploadFile(blob, onStage = () => {}, { kind = "image", cover = nu
 // ---------- 輪播（2026-12-01）：選好的幾個檔（2～50 個，照順序）＋巴哈頁面拼好的封面圖 → POST /api/album ----------
 // 沒登入傳的檔要附刪除連結證明是自己的（最近上傳記著，放標頭不放網址）；跟上傳一樣要上傳憑證（真人驗證）
 const ID_RE = /^[A-Za-z0-9]{10}$/;
-async function makeAlbum(ids, cover, onStage) {
+// stop()：巴哈的視窗在建立途中被關掉（頁面送來 albumCancel，或整個頁面斷線）→ 還沒送出建立就不送（2026-12-13）。
+// onStop(f)：關掉的當下叫 f（等真人驗證時用：不等小視窗，直接收掉）。已經送出的擋不住：建好的照樣記進最近上傳，頁面那邊會說「已經建好、沒插入」
+const albumStopped = () => Object.assign(new Error("已取消，輪播沒有建立"), { cancelled: true });
+async function makeAlbum(ids, cover, onStage, stop = () => false, onStop = () => {}) {
+  if (stop()) throw albumStopped();
   const me = await getMe();
   if (me.user && me.user.banned) throw new Error("這個帳號已經被停權，不能做輪播");
   const { recent = [] } = await chrome.storage.local.get("recent");
@@ -167,7 +171,13 @@ async function makeAlbum(ids, cover, onStage) {
   for (let i = 0; i < 2; i++) {
     const { ticket } = await chrome.storage.session.get("ticket");
     if (!(ticket && ticket.left > 0 && ticket.exp > Date.now())) onStage("ticket");
-    const tk = await getTicket();
+    // 等真人驗證的時候視窗被關掉：關掉驗證小視窗、輪播不建（工作是一個一個排隊做的，這時候在等憑證的只有這個輪播）
+    const tk = await new Promise((ok, no) => {
+      onStop(() => { if (waiting) endWait(albumStopped()); no(albumStopped()); });
+      if (stop()) return no(albumStopped()); // 在這之前（查登入、讀最近上傳時）就取消了：不開驗證小視窗
+      getTicket().then(ok, no);
+    }).finally(() => onStop(null));
+    if (stop()) throw albumStopped();
     onStage("album");
     const r = await fetch(`${BASE}/api/album?ids=${ids.join(",")}`, {
       method: "POST", credentials: "include", body: cover,
@@ -253,12 +263,14 @@ const holdLabel = (code) => ({ "1h": "1 小時", "6h": "6 小時", "1d": "1 天"
 //   輪播：{ album: { ids } } → 回 thumbs（前 5 張的縮圖）→ { albumCover: dataUrl }（頁面拼好的封面）→ album（建立中）、done
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== "azucat-upload" || port.sender?.id !== chrome.runtime.id) return;
-  let alive = true, vid = null, alb = null, step = Promise.resolve();
-  port.onDisconnect.addListener(() => { alive = false; vid = null; });
+  let alive = true, vid = null, alb = null, quit = false, hook = null, step = Promise.resolve();
+  const halt = () => { quit = true; if (hook) hook(); };
+  port.onDisconnect.addListener(() => { alive = false; vid = null; halt(); });
   const say = (m) => { if (alive) port.postMessage(m); };
-  const finish = (p) => p.then((item) => say({ stage: "done", item, holdLabel: holdLabel(item.hold) }), (e) => say({ stage: "error", error: e.message }));
+  const finish = (p) => p.then((item) => say({ stage: "done", item, holdLabel: holdLabel(item.hold) }), (e) => say({ stage: "error", error: e.message, cancelled: !!e.cancelled }));
   // 訊息照順序一個一個處理（影片的每一段要照順序接）
-  port.onMessage.addListener((m) => { step = step.then(() => onMsg(m)).catch((e) => { vid = null; say({ stage: "error", error: e.message }); }); });
+  // 取消輪播不排隊：建立中（等真人驗證）的時候 step 還沒輪到下一則，要馬上記下來
+  port.onMessage.addListener((m) => { if (m && m.albumCancel === true) return halt(); step = step.then(() => onMsg(m)).catch((e) => { vid = null; say({ stage: "error", error: e.message }); }); });
   async function onMsg(m) {
     if (!m) return;
     if (typeof m.dataUrl === "string") {
@@ -276,7 +288,7 @@ chrome.runtime.onConnect.addListener((port) => {
       const ids = alb; alb = null;
       if (!/^data:image\/(webp|jpeg|png);/.test(m.albumCover)) return say({ stage: "error", error: "輪播封面圖格式不對" });
       const cover = await (await fetch(m.albumCover)).blob();
-      return finish(enqueue(() => makeAlbum(ids, cover, (stage) => say({ stage }))));
+      return finish(enqueue(() => makeAlbum(ids, cover, (stage) => say({ stage }), () => quit, (f) => { hook = f; })));
     }
     if (typeof m.fetchUrl === "string") return finish(enqueue(async () => uploadFile(await fetchHot(m.fetchUrl), (stage) => say({ stage }), { extra: { from: m.fetchUrl } })));
     if (m.video && !vid) {

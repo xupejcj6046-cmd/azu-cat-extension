@@ -30,7 +30,7 @@
     toastEl.style.cssText = "position:fixed;right:16px;bottom:16px;z-index:2147483647;max-width:400px;padding:8px 12px;background:#fff;color:#1d1d1f;border:1px solid #9aa0a6;border-left:4px solid " + (bad ? "#b3261e" : "#2457a6") + ";border-radius:3px;font:14px/1.5 'Microsoft JhengHei',sans-serif;box-shadow:0 2px 6px rgba(0,0,0,.2);white-space:pre-line";
     toastEl.textContent = text;
     clearTimeout(toastTimer);
-    if (!stay) toastTimer = setTimeout(() => { toastEl && toastEl.remove(); }, bad ? 9000 : text.includes("\n") ? 9000 : 4000);
+    if (stay !== true) toastTimer = setTimeout(() => { toastEl && toastEl.remove(); }, typeof stay === "number" ? stay : bad ? 9000 : text.includes("\n") ? 9000 : 4000); // stay：true＝不自己消失、數字＝停幾毫秒
   }
 
   // ---------- 從剪貼簿、拖放、選檔拿圖片和影片 ----------
@@ -351,18 +351,40 @@
     for (const q of [0.85, 0.6]) { const b = await toBlob(f, "image/jpeg", q); if (b && b.size <= COVER_MAX) return readUrl(b); }
     return null;
   }
-  function sendAlbum(items, onStage) {
+  // alive()：巴哈的視窗還在不在。建立途中使用者按 ⊗、取消把視窗關掉（2026-12-13 修）：
+  //   封面還沒交給背景程式 → 直接斷線，什麼都沒建立；交出去了 → 叫背景程式不要送出建立，等它回報到底有沒有建好。
+  //   關掉以後一律不插入文章；結果用 cancelled 告訴呼叫的人：done 帶 cancelled: true＝輪播已經建好、只是沒插；
+  //   錯誤帶 cancelled: "none"＝確定沒建立、"error"＝出錯了（也沒插）
+  function sendAlbum(items, onStage, alive = () => true) {
     return new Promise((res, rej) => {
-      let done = false, port;
-      const fin = (f, v) => { if (done) return; done = true; try { port.disconnect(); } catch {} f(v); };
+      let done = false, port, sent = false, gave = false, timer = null;
+      const fin = (f, v) => { if (done) return; done = true; clearInterval(timer); try { port.disconnect(); } catch {} f(v); };
+      const why = (kind, text) => Object.assign(new Error(text), { cancelled: kind });
+      const LOST = "擴充功能連線中斷，不確定輪播有沒有建好，可以到 azu-cat 分頁的最近上傳看看";
+      const quit = () => {
+        if (done || gave) return;
+        gave = true;
+        if (!sent) return fin(rej, why("none", "已取消，輪播沒有建立"));
+        try { port.postMessage({ albumCancel: true }); } catch { fin(rej, why("error", LOST)); }
+      };
+      const check = () => { if (!gave && !alive()) quit(); return gave; };
       try {
         port = connect((m) => {
-          if (m.stage === "done") fin(res, m);
-          else if (m.stage === "error") fin(rej, new Error(m.error));
-          else if (m.stage === "thumbs") { onStage("cover"); albumCover(m.thumbs || [], items).then((d) => { if (!d) throw new Error("輪播封面圖做不出來，請再試一次"); port.postMessage({ albumCover: d }); }).catch((e) => fin(rej, e)); }
+          if (m.stage === "done") fin(res, { ...m, cancelled: check() });
+          else if (m.stage === "error") fin(rej, check() ? why(m.cancelled ? "none" : "error", m.cancelled ? "已取消，輪播沒有建立" : m.error) : new Error(m.error));
+          else if (check()) return;
+          else if (m.stage === "thumbs") {
+            onStage("cover");
+            albumCover(m.thumbs || [], items).then((d) => {
+              if (!d) throw new Error("輪播封面圖做不出來，請再試一次");
+              if (check()) return;
+              sent = true; port.postMessage({ albumCover: d });
+            }).catch((e) => fin(rej, check() ? why("none", "已取消，輪播沒有建立") : e));
+          }
           else onStage(m.stage, m);
-        }, (e) => fin(rej, e));
+        }, (e) => fin(rej, gave ? (sent ? why("error", LOST) : why("none", "已取消，輪播沒有建立")) : e));
       } catch (e) { return rej(e); }
+      timer = setInterval(check, 250); // 等真人驗證的時候不會有訊息進來，要自己看視窗還在不在
       port.postMessage({ album: { ids: items.map((x) => x.id) } });
     });
   }
@@ -929,7 +951,8 @@
   }
   // 選好的做成輪播：背景程式拿縮圖 → 這裡拼封面 → 建立輪播 → 關視窗、插入封面（點下去到輪播頁）
   // 進度寫在分頁裡；失敗就留在視窗裡顯示原因，選好的不清掉
-  async function insertAlbum(p, cancel, sync, off, say = p.say) {
+  // alive()：巴哈的視窗還在不在；建立途中被關掉就不插入（見 sendAlbum），右下角說清楚有沒有留下輪播
+  async function insertAlbum(p, cancel, sync, off, say = p.say, alive = () => p.box.isConnected) {
     const items = p.st.picked.slice();
     if (p.st.busy) return;
     if (items.length < 2) return say("輪播要 2 張以上", true);
@@ -937,17 +960,25 @@
     const bad = items.filter((x) => !albumable(x));
     if (bad.length) return say("輪播裡不能放輪播，也不能放這個版本之前傳的舊紀錄；把有「輪播」標記的取消選取再試", true);
     p.st.busy = true; sync();
+    const dropped = () => { p.st.picked.length = 0; p.st.busy = false; say(""); off(); };
     try {
       const r = await sendAlbum(items, (stage) => {
         if (stage === "ticket") say("請在跳出的小視窗完成真人驗證");
         else if (stage === "cover") say("畫輪播封面中…");
         else if (stage === "album") say("建立輪播中…");
-      });
+      }, alive);
+      if (r.cancelled) {
+        dropped();
+        const it = r.item, mine = it.login ? "、azu-cat.com 的「我的檔案」" : "";
+        return toast(`azu-cat：視窗關掉了，文章裡沒有插入東西。\n不過輪播在關掉前已經建好（共 ${it.count || items.length} 張${r.holdLabel ? "，保存 " + r.holdLabel : ""}），留在 azu-cat 分頁的最近上傳${mine}，要用可以再插入；不要的話在工具列的梓喵圖床小視窗按「刪除」`, false, 20000);
+      }
       p.st.picked.length = 0; p.st.busy = false; say("");
       off();
       await insertPicked([r.item], cancel, `azu-cat：已${p.st.editing ? "更新" : "插入"}輪播（共 ${r.item.count || items.length} 張${r.holdLabel ? "，保存 " + r.holdLabel : ""}）`);
     } catch (e) {
-      say(e.message, true);
+      if (!e.cancelled) return say(e.message, true);
+      dropped();
+      toast(e.cancelled === "none" ? "azu-cat：視窗關掉了，已取消：輪播沒有建立，文章裡也沒有插入東西" : `azu-cat：視窗關掉了，文章裡沒有插入東西（${e.message}）`, e.cancelled !== "none");
     } finally { p.st.busy = false; sync(); }
   }
 
@@ -1249,7 +1280,7 @@
       const ed = albumEditor({
         dlg, h2, main: dlg.querySelector("[data-dialog-body]") || root, foot: foot === dlg ? cancel.parentElement : foot, cancel, bahaIns, p,
         back: () => { ed.close(); p.paint(); sync(); tab.focus(); },
-        apply: (say) => insertAlbum(p, cancel, sync, () => { ed.close(); off(); }, say),
+        apply: (say) => insertAlbum(p, cancel, sync, () => { ed.close(); off(); }, say, () => dlg.isConnected && dlg.getClientRects().length > 0),
         changed: () => { p.paint(); sync(); },
       });
       // 進第二步前先擋掉不能做成輪播的（輪播裡放輪播、太多張），錯誤寫在挑圖分頁裡
@@ -1391,7 +1422,7 @@
         off();
         await insertPicked(its, cancel);
       });
-      asAlbum.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); insertAlbum(p, cancel, sync, off); });
+      asAlbum.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); insertAlbum(p, cancel, sync, off, p.say, () => dlg.isConnected && dlg.open); });
       cancel.addEventListener("click", () => dlg.azucatOff());
     }
   }

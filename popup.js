@@ -27,7 +27,7 @@ async function init() {
   $("#q").onchange = () => { const v = $("#q").value; chrome.storage.local.set(v === "original" ? { mode: "original" } : { mode: "compress", edge: Number(v) }); };
 
   let me = null;
-  try { me = await (await fetch(BASE + "/api/me", { credentials: "include", cache: "no-store" })).json(); } catch {}
+  try { const res = await fetch(BASE + "/api/me", { credentials: "include", cache: "no-store" }); if (res.ok) me = await res.json(); } catch {}
   const who = $("#who");
   who.textContent = "";
   if (!me) who.append("連不上 azu-cat.com，請確認網路。");
@@ -39,9 +39,21 @@ async function init() {
   }
   // 保存時間：選項照網站給的；沒登入時長期的灰掉
   const sel = $("#hold");
-  const auto = document.createElement("option"); auto.value = ""; auto.textContent = me?.user ? "自動（永久）" : "自動（30 天）"; sel.append(auto);
+  // 與背景程式 pickHold 的自動期限一致，圖片和影片的永久空間分開計算。
+  const duration = kind => {
+    if (!me) return "未取得期限";
+    if (!me.user || me.longOpen === false) return "30 天";
+    return me.keepOpen && !me.keepOpen[kind] ? "365 天" : "永久";
+  };
+  const image = duration("image"), video = duration("video");
+  const auto = document.createElement("option");
+  auto.value = "";
+  auto.textContent = image === video ? "自動（" + image + "）" : "自動（圖片 " + image + "、影片 " + video + "）";
+  sel.append(auto);
+  sel.disabled = !me;
   for (const h of me?.holds || []) {
     const o = document.createElement("option"); o.value = h.code; o.textContent = h.label + (h.login && !me.user ? "（要登入）" : "");
+    if (h.code === "keep" && image !== video) o.textContent = "永久（圖片 " + image + "、影片 " + video + "）";
     o.disabled = !!(h.login && !me.user) || (h.code === "keep" && me.keepOpen && !me.keepOpen.image) || (LONG.includes(h.code) && me.longOpen === false);
     sel.append(o);
   }
